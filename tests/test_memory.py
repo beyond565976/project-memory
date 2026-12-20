@@ -39,6 +39,7 @@ if (home / "conflict").exists():
     (home / "project/.agent-memory/MEMORY.md").write_text("human")
 reply = (home / "reply").read_text()
 if agy:
+    print(json.dumps(dict(event="note", text="a\u2028b"), ensure_ascii=False))
     print(json.dumps(dict(event="result", result=dict(status="SUCCESS", response=reply))))
 else:
     print(reply)
@@ -243,6 +244,7 @@ class Sandbox(unittest.TestCase):
         self.fake("codex", NOOP)
         self.organize("--cli", "codex", "--due")
         self.assertIn("processedUntil", json.loads(self.state.read_text()))
+        self.assertEqual(self.organize("--cli", "codex", "--due"), "")
         self.assertEqual(self.memory.read_text(), EXAMPLE)
 
     def test_failed_plan_and_concurrent_edit(self):
@@ -294,6 +296,8 @@ class Sandbox(unittest.TestCase):
         self.enable()
         transcript = self.home / "chat"
         transcript.write_text(json.dumps(dict(role="assistant", content=MARKER)))
+        (self.store / "relative").write_text(transcript.read_text())
+        self.stop(text=None, transcript_path="relative")
         self.stop(text="", transcript_path=str(transcript))
         self.assertFalse(self.pending.exists())
         for index, turn in enumerate([None, False, "  ", ""]):
@@ -338,3 +342,15 @@ class Sandbox(unittest.TestCase):
         self.organize("--cli", "codex")
         self.assertIn(body, self.memory.read_text())
         self.assertIn("Superseded-By: QuartzClock", self.memory.read_text())
+
+    def test_invalid_pending_encoding_does_not_block_next_record(self):
+        self.enable()
+        self.stop()
+        self.fake("codex")
+        good = self.pending.read_bytes()
+        bad = good.replace(b"QuartzClock", b"broken\xff")
+        escaped = good.replace(b"QuartzClock", br"broken\udcff")
+        self.pending.write_bytes(bad + escaped + good)
+        self.organize("--cli", "codex")
+        self.assertIn("QuartzClock", self.memory.read_text())
+        self.assertNotIn("broken", (self.home / "sent").read_text())

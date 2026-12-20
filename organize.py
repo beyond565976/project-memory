@@ -40,7 +40,7 @@ def invoke(cli, program, prompt):
                                 encoding="utf-8", check=True, timeout=120)
     text = result.stdout.strip()
     if cli == "agy":
-        events = [strict_json(line) for line in text.splitlines() if line.strip()]
+        events = [strict_json(line) for line in text.split("\n") if line.strip()]
         final, = [event["result"] for event in events if event.get("event") == "result"]
         if final["status"] != "SUCCESS":
             raise ValueError("model failure")
@@ -72,6 +72,8 @@ def snapshot(cursor, quiet):
                 created = timestamp(item, "createdAt")
                 if not created or (cursor and created <= cursor):
                     continue
+                # Reject both invalid raw bytes and escaped lone surrogates.
+                json.dumps(item, ensure_ascii=False, allow_nan=False).encode("utf-8")
                 content, evidence = normalize_payload(item)
                 key = item["id"]
                 if not isinstance(key, str) or not 0 < len(key) <= 128:
@@ -96,7 +98,8 @@ def organize(args):
     state = strict_json(read_text(STATE)) if regular(STATE) else {}
     rows = snapshot(timestamp(state, "processedUntil"), args.due)
     if not rows:
-        print("No eligible candidates")
+        if not args.due:
+            print("No eligible candidates")
         return
     now = datetime.now(timezone.utc)
     last = timestamp(state, "lastAttemptAt")
