@@ -3,13 +3,13 @@ import json
 import re
 from typing import Any
 
-from retrieval import MemorySection, heading_matches, parse_sections, search
+from retrieval import STATUS_RE, MemorySection, heading_matches, parse_sections, search, tokenize
 from sensitive_guard import contains_sensitive_data
 
 MAX_RELATED_SECTIONS = 8
 MAX_KEYWORDS = 12
 MAX_FIELD_CHARS = 1500
-SECTION_HEADING_RE = re.compile(r"(?im)^(?:#{1,2}(?:\s|$)|Status:|Superseded-By:|[ \t]*```|[ \t]*~~~)|\r")
+SECTION_HEADING_RE = re.compile(r"(?im)^(?:#{1,6}(?:\s|$)|Status:|Superseded-By:|[ \t]*```|[ \t]*~~~)|[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
 
 
 def related_memory(content: str, candidates: list[dict]) -> list[MemorySection]:
@@ -62,6 +62,7 @@ def build_prompt(
 }}
 
 规则：
+- 标题和关键词必须单行，包含有区分度的中英文检索词。各字段禁止代码围栏、标题行及状态标记。
 - ADD：新增；UPDATE/MERGE：更新同一条 Memory，标题必须保持 targetTitle 不变。
 - DEPRECATE：旧 targetTitle 标为 Superseded，并新增不同标题的替代 Memory。
 - NO_OP：targetTitle=null 且 memory=null。
@@ -89,7 +90,6 @@ def clean_memory(raw: object) -> dict[str, Any]:
         or not title.strip()
         or len(title.strip()) > 120
         or "\n" in title
-        or SECTION_HEADING_RE.search(title)
     ):
         raise ValueError("invalid title")
     if not isinstance(keywords, list) or len(keywords) > MAX_KEYWORDS:
@@ -101,7 +101,7 @@ def clean_memory(raw: object) -> dict[str, Any]:
             not isinstance(value, str)
             or not value.strip()
             or len(value.strip()) > 80
-            or SECTION_HEADING_RE.search(value)
+            or "\n" in value
         ):
             raise ValueError("invalid keyword")
         value = value.strip()
@@ -112,13 +112,14 @@ def clean_memory(raw: object) -> dict[str, Any]:
         not isinstance(value, str)
         or not value.strip()
         or len(value.strip()) > MAX_FIELD_CHARS
-        or SECTION_HEADING_RE.search(value)
         for value in fields
     ):
         raise ValueError("invalid memory field")
 
-    for field in (title, *cleaned_keywords, *fields):
-        if contains_sensitive_data(field) or SECTION_HEADING_RE.search(field.strip()):
+    if not tokenize(" ".join([title, *cleaned_keywords])):
+        raise ValueError("title and keywords lack searchable terms")
+    for field in (title, *keywords, *fields):
+        if contains_sensitive_data(field) or SECTION_HEADING_RE.search(field) or SECTION_HEADING_RE.search(field.strip()):
             raise ValueError("unsafe field")
     return {
         "title": title.strip(),
@@ -218,32 +219,15 @@ def section_span(content: str, title: str) -> tuple[int, int] | None:
 
 
 def supersede(section: str, replacement: str) -> str:
-    if re.search(r"(?im)^Status:\s*\w+\s*$", section):
-        section = re.sub(
-            r"(?im)^Status:\s*\w+\s*$", "Status: Superseded", section, count=1
-        )
-    else:
-        first_break = section.find("\n")
-        at = first_break + 1 if first_break >= 0 else len(section)
-        section = section[:at] + "\nStatus: Superseded\n" + section[at:]
-
-    if re.search(r"(?im)^Superseded-By:\s*.*$", section):
-        section = re.sub(
-            r"(?im)^Superseded-By:\s*.*$",
-            lambda _: f"Superseded-By: {replacement}",
-            section,
-            count=1,
-        )
-    else:
-        status = re.search(r"(?im)^Status:\s*Superseded\s*$", section)
-        if not status:
-            raise ValueError("failed to supersede section")
-        section = (
-            section[: status.end()]
-            + f"\n\nSuperseded-By: {replacement}"
-            + section[status.end() :]
-        )
-    return section.rstrip()
+    # Only the first metadata line under the heading can be a status.
+    heading, _, body = section.partition("\n")
+    status = STATUS_RE.match(section)
+    if status:
+        body = section[status.end():].lstrip("\r\n")
+        if body.startswith("Superseded-By:"):
+            body = body.partition("\n")[2]
+    return (f"{heading}\n\nStatus: Superseded\n\nSuperseded-By: {replacement}\n\n"
+            + body.lstrip("\r\n")).rstrip()
 
 
 def append_section(content: str, section: str) -> str:

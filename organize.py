@@ -5,7 +5,6 @@ import fcntl
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 import plan
 from pending import normalize_payload, parse_queue_time
 from sensitive_guard import contains_sensitive_data
-from storage import enter_store, private_open, read_text, regular, replace, strict_json
+from storage import enter_store, executable, private_open, read_text, regular, replace, strict_json
 
 COMMANDS = {
     "codex": ["codex", "exec", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check", "-"],
@@ -30,12 +29,7 @@ PENDING = Path("pending.jsonl")
 
 def invoke(cli, program, prompt):
     argv = COMMANDS[cli].copy() if cli else [program]
-    # Resolve from trusted absolute PATH entries only. Never run a repo-local default.
-    paths = os.pathsep.join(p for p in os.get_exec_path() if os.path.isabs(p))
-    binary = shutil.which(argv[0], path=paths)
-    if not binary or not os.path.isabs(binary):
-        raise ValueError("CLI unavailable")
-    argv[0] = binary
+    argv[0] = executable(argv[0])
     if cli == "agy":
         prompt = json.dumps({"event": "user", "message": {"content": prompt}}) + "\n"
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k != "OLDPWD"}
@@ -66,11 +60,13 @@ def timestamp(state, key):
     return time
 
 
-def snapshot(cursor):
+def snapshot(cursor, quiet):
     rows = []
     with private_open(PENDING, errors="surrogateescape") as stream:
         fcntl.flock(stream, fcntl.LOCK_SH)
         for line in stream:
+            if not line.strip():
+                continue
             try:
                 item = strict_json(line)
                 created = timestamp(item, "createdAt")
@@ -83,7 +79,8 @@ def snapshot(cursor):
                 rows.append((created, dict(id=key, createdAt=created.isoformat(),
                                            content=content, evidence=evidence)))
             except (AttributeError, KeyError, TypeError, ValueError):
-                print("Skipped invalid or sensitive pending entry", file=sys.stderr)
+                if not quiet:
+                    print("Skipped invalid or sensitive pending entry", file=sys.stderr)
     rows.sort(key=lambda row: row[0])
     # Do not split equal timestamps across the cursor.
     if len(rows) <= 10:
@@ -97,7 +94,7 @@ def save(state):
 
 def organize(args):
     state = strict_json(read_text(STATE)) if regular(STATE) else {}
-    rows = snapshot(timestamp(state, "processedUntil"))
+    rows = snapshot(timestamp(state, "processedUntil"), args.due)
     if not rows:
         print("No eligible candidates")
         return

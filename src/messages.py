@@ -92,7 +92,7 @@ def tail_lines(path: Path) -> list[str]:
 
 def latest(path, user=False):
     """Accept known record envelopes only. Never walk arbitrary nested tool data."""
-    if not path.is_file():
+    if not path.is_absolute() or not path.is_file():
         return ""
     for line in reversed(tail_lines(path)):
         if not line.strip():
@@ -125,7 +125,7 @@ def latest(path, user=False):
 def message(payload, user=False):
     keys = ("prompt", "lastUserInput") if user else ("last_assistant_message", "lastAssistantMessage")
     for key in keys:
-        if key in payload:
+        if payload.get(key) is not None:
             value = payload[key]
             return value.strip() if isinstance(value, str) else ""
     transcript = payload.get("transcript_path") or payload.get("transcriptPath")

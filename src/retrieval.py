@@ -6,7 +6,6 @@ from __future__ import annotations
 import difflib
 import math
 import re
-import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 
@@ -21,8 +20,8 @@ IDENTIFIER_EXACT_BOOST = 12.0
 IDENTIFIER_FUZZY_BOOST = 5.0
 IDENTIFIER_FUZZY_THRESHOLD = 0.82
 
-SECTION_RE = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
-STATUS_RE = re.compile(r"(?im)^Status:\s*(Active|Superseded)\s*$")
+SECTION_RE = re.compile(r"^##[ \t]+([^\r\n]+?)[ \t]*\r?$", re.MULTILINE)
+STATUS_RE = re.compile(r"(?i)\A##[^\n]*\n(?:[ \t]*\r?\n)*Status:[ \t]*(Active|Superseded)[ \t]*(?=\r?\n|$)")
 KEYWORDS_RE = re.compile(r"(?ims)^Keywords:\s*(.*?)(?=^###?\s|^Status:|^Superseded-By:|\Z)")
 ASCII_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9_.:/-]*")
 CJK_RUN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]+")
@@ -51,10 +50,6 @@ class _IndexedSection:
     terms: tuple[str, ...]
     term_counts: Counter[str]
     identifiers: frozenset[str]
-
-
-def normalized(text: str) -> str:
-    return unicodedata.normalize("NFKC", text).casefold()
 
 
 def split_identifier(value: str) -> list[str]:
@@ -92,7 +87,7 @@ def heading_matches(content: str) -> list[re.Match[str]]:
     offset = 0
     fence_char: str | None = None
     fence_size = 0
-    for line in content.splitlines(keepends=True):
+    for line in content.split("\n"):
         fence = FENCE_RE.match(line)
         if fence:
             marker = fence.group(1)
@@ -106,7 +101,7 @@ def heading_matches(content: str) -> list[re.Match[str]]:
             heading = SECTION_RE.match(content, offset)
             if heading:
                 matches.append(heading)
-        offset += len(line)
+        offset += len(line) + 1
     return matches
 
 

@@ -2,16 +2,25 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import tempfile
+
+
+def executable(name):
+    paths = os.pathsep.join(p for p in os.get_exec_path() if os.path.isabs(p))
+    binary = shutil.which(name, path=paths)
+    if not binary or not os.path.isabs(binary):
+        raise ValueError("CLI unavailable")
+    return binary
 
 
 def enter_store(cwd):
     """Pin the main worktree store as cwd, even when invoked from a linked checkout."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     result = subprocess.run(
-        ["git", "-C", str(cwd), "rev-parse", "--show-toplevel",
+        [executable("git"), "-C", str(cwd), "rev-parse", "--show-toplevel",
          "--path-format=absolute", "--git-common-dir"],
         capture_output=True, env=env, timeout=3,
     )
@@ -24,7 +33,7 @@ def enter_store(cwd):
     directory = git.parent / ".agent-memory"
     try:
         fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    except FileNotFoundError:
+    except OSError:
         return False
     try:
         os.fchdir(fd)

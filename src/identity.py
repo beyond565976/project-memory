@@ -7,20 +7,13 @@ from dataclasses import dataclass
 from typing import Any
 
 
-def conversation_id(payload: dict[str, Any]) -> str | None:
-    for field in ("session_id", "conversationId", "sessionId", "thread_id", "threadId"):
+def first_id(payload, *fields) -> str | None:
+    for field in fields:
         value = payload.get(field)
         if isinstance(value, str) and value.strip():
             return value.strip()
         if isinstance(value, int) and not isinstance(value, bool):
             return str(value)
-    return None
-
-
-def native_turn_id(payload: dict[str, Any]) -> str | None:
-    value = payload.get("turn_id", payload.get("turnId"))
-    if isinstance(value, (str, int)) and str(value):
-        return str(value)
     return None
 
 
@@ -56,11 +49,11 @@ def build_turn_identity(
     """Prefer native turn IDs, falling back to the session and final text hash."""
     if not isinstance(platform, str) or not platform:
         return None
-    sid = conversation_id(payload)
+    sid = first_id(payload, "session_id", "conversationId", "sessionId", "thread_id", "threadId")
     if sid is None or not isinstance(assistant_final, str) or not assistant_final:
         return None
 
-    turn = native_turn_id(payload)
+    turn = first_id(payload, "turn_id", "turnId")
     final_hash = text_hash(assistant_final)
     if turn is not None:
         material = f"{platform}\0{sid}\0turn\0{turn}"

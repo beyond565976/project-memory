@@ -88,9 +88,14 @@ def capture(raw: dict, source: dict) -> None:
                 now = max(now, previous + timedelta(microseconds=1))
         state = Path("organizer-state.json")
         if regular(state):
-            cursor = strict_json(read_text(state)).get("processedUntil")
-            if cursor:
-                now = max(now, parse_queue_time(cursor) + timedelta(microseconds=1))
+            try:
+                data = strict_json(read_text(state))
+            except ValueError:
+                data = None  # A corrupt cursor must not disable local capture.
+            if isinstance(data, dict):
+                cursor = parse_queue_time(data.get("processedUntil"))
+                if cursor:
+                    now = max(now, cursor + timedelta(microseconds=1))
         candidate = {
             "id": "pmc-" + uuid.uuid4().hex,
             "createdAt": now.isoformat(timespec="microseconds"),

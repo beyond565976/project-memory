@@ -50,7 +50,7 @@ git check-ignore .agent-memory/MEMORY.md
 
 主工作树的 `.agent-memory/MEMORY.md` 存在即启用，移走它即暂停。全局 Hook 对所有满足条件的仓库生效，打开陌生项目之前先检查这个路径。linked worktree 共享主工作树的队列和记忆，分支间也会共享。仅支持常规主目录含 `.git/` 的布局，存储目录及文件不支持软链接。
 
-可以手写正式记忆，参照 [雪站缓存示例](examples/MEMORY.md)，每条用唯一的二级标题。检索跳过 Superseded，最多 3 条、每条 1200 字符、总计 3500 字符。Pending 永不参与检索。
+可以手写正式记忆，参照 [雪站缓存示例](examples/MEMORY.md)，每条用唯一的二级标题，Status 放在标题后的首个非空行。标题或关键词要有可检索的中英文词。检索跳过 Superseded，最多 3 条、每条 1200 字符、总计 3500 字符。Pending 永不参与检索。
 
 宿主模型自行判断是否在最终回复末尾附加一条**用户可见**的候选，例如
 
@@ -58,7 +58,7 @@ git check-ignore .agent-memory/MEMORY.md
 <project-memory-candidate>{"content":"雪站测试要推进模拟时钟，等待真实时间无效。","evidence":["缓存到期测试通过"]}</project-memory-candidate>
 ```
 
-直接回复字段优先，否则只解析 transcript 最后 256 KiB 内最多 200 行的已知 JSONL 格式。缺少会话 ID、无法确认最新可见回复、重复或非末尾标记均跳过。按宿主、会话、轮次去重，缺轮次时改用最终回复哈希。只追加候选正文、证据、时间、标识与来源信息。Hook 出错静默放行，未见候选时先检查宿主授权、回复标记和事件格式。
+直接回复字符串优先（包括空字符串），缺失或为 null 时只解析绝对路径指向的 transcript 最后 256 KiB 内最多 200 行的已知 JSONL 格式。缺少会话 ID、无法确认最新可见回复、重复或非末尾标记均跳过。按宿主、会话、轮次去重，缺轮次时改用最终回复哈希。只追加候选正文、证据、时间、标识与来源信息。Hook 出错静默放行，未见候选时先检查宿主授权、回复标记和事件格式。
 
 ## 选择整理 CLI
 
@@ -81,7 +81,7 @@ python3 -IS "$HOME/project-memory/organize.py" --cli claude
 15 * * * * cd "$HOME/projects/snow-station" && PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" python3 -IS "$HOME/project-memory/organize.py" --cli agy --due
 ```
 
-`--due` 在至少 3 条待处理候选或最早一条已满 24 小时，且距上次尝试至少 30 分钟时运行。去掉此参数可立即处理一次。一次最多 10 条（同一时间戳一起处理），相关正式记忆最多 8 节。计划支持 ADD、UPDATE、MERGE、DEPRECATE 和 NO_OP。脚本校验候选覆盖范围、目标、字段、影响范围与检索结果，串行整理，写入前检查人工编辑。成功后推进 `organizer-state.json` 中的 processedUntil，原队列保留。损坏或疑似敏感的行可能被跳过，请检查提示。失败时不推进游标，检查 CLI 和数据后重试。两个文件分别原子替换，断电时可能重放，整理时请避免同时编辑或移动文件。
+`--due` 在至少 3 条待处理候选或最早一条已满 24 小时，且距上次尝试至少 30 分钟时运行。去掉此参数可立即处理一次。一次最多 10 条（同一时间戳一起处理），相关正式记忆最多 8 节。计划支持 ADD、UPDATE、MERGE、DEPRECATE 和 NO_OP。脚本校验候选覆盖范围、目标、字段、影响范围与检索结果，串行整理，写入前检查人工编辑。成功后推进 `organizer-state.json` 中的 processedUntil，原队列保留。损坏或疑似敏感的行可能被跳过，手动模式会提示，定时模式静默跳过。失败时不推进游标，检查 CLI 和数据后重试。两个文件分别原子替换，断电时可能重放，整理时请避免同时编辑或移动文件。
 
 ## 隐私边界
 

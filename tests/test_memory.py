@@ -289,3 +289,52 @@ class Sandbox(unittest.TestCase):
         self.fake("codebuddy")
         self.organize("--cli", "codebuddy")
         self.assertIn("QuartzClock", self.memory.read_text())
+
+    def test_null_fallback_and_native_ids(self):
+        self.enable()
+        transcript = self.home / "chat"
+        transcript.write_text(json.dumps(dict(role="assistant", content=MARKER)))
+        self.stop(text="", transcript_path=str(transcript))
+        self.assertFalse(self.pending.exists())
+        for index, turn in enumerate([None, False, "  ", ""]):
+            self.stop(turn=turn, last_assistant_message=None,
+                      turnId=index, transcript_path=str(transcript))
+        self.stop(turn=" 1 ")
+        ids = [json.loads(line)["source"]["turnId"] for line in self.pending.read_text().splitlines()]
+        self.assertEqual(ids, ["0", "1", "2", "3"])
+
+    def test_corrupt_state_and_relative_path(self):
+        self.enable()
+        decoy = self.repo / "git"
+        decoy.write_text("#!/bin/sh\necho unsafe > invoked\n")
+        decoy.chmod(0o700)
+        self.env["PATH"] = ".::" + self.env["PATH"]
+        for n, broken in enumerate(["[]", "{", '{"processedUntil":"bad"}']):
+            self.state.write_text(broken)
+            self.stop(str(n))
+        self.assertFalse((self.repo / "invoked").exists())
+        self.assertEqual(len(self.pending.read_text().splitlines()), 3)
+        self.fake("codex")
+        self.organize("--cli", "codex", ok=False)
+        self.assertFalse((self.home / "sent").exists())
+
+    def test_markdown_boundaries(self):
+        self.enable()
+        self.stop()
+        for field in [dict(reason="ok\u2028```"), dict(title="Clock\x85~~~"),
+                      dict(keywords=["one\ntwo"]), dict(verification="ok\n### Hidden"),
+                      dict(title="API Fix", keywords=[])]:
+            self.fake("codex", dict(ADD, memory=dict(MEM, **field)))
+            self.organize("--cli", "codex", ok=False)
+            self.assertEqual(self.memory.read_text(), EXAMPLE)
+            self.assertNotIn("processedUntil", json.loads(self.state.read_text()))
+
+    def test_deprecate_preserves_status_examples(self):
+        self.enable()
+        body = "```\nStatus: OK\nStatus: Superseded\n```"
+        self.memory.write_text("## QuartzClock drift\n\n" + body + "\n")
+        self.stop()
+        self.fake("codex", dict(ADD, action="DEPRECATE", targetTitle="QuartzClock drift"))
+        self.organize("--cli", "codex")
+        self.assertIn(body, self.memory.read_text())
+        self.assertIn("Superseded-By: QuartzClock", self.memory.read_text())
