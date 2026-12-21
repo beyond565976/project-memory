@@ -13,7 +13,6 @@ ROOT = Path(__file__).resolve().parents[1]
 PYTHON = [sys.executable, "-IS"]
 HOSTS = {
     "codex": ".codex/hooks.json", "claude": ".claude/settings.json",
-    "workbuddy": ".workbuddy/settings.json", "codebuddy": ".codebuddy/settings.json",
     "antigravity": ".gemini/config/hooks.json",
 }
 EXAMPLE = (ROOT / "examples/MEMORY.md").read_text()
@@ -134,7 +133,7 @@ class Sandbox(unittest.TestCase):
                     data = dict(cwd=str(self.repo), session_id="example")
                     result = json.loads(emit("UserPromptSubmit", prompt="purgeExpired", **data))
                     context = result["hookSpecificOutput"]["additionalContext"]
-                    if "buddy" in host:
+                    if host == "claude":
                         transcript = self.home / "chat"
                         transcript.write_text(json.dumps(dict(message=dict(role="assistant",
                             content=[dict(type="text", text=MARKER)]))))
@@ -246,7 +245,7 @@ class Sandbox(unittest.TestCase):
         self.enable()
         self.stop()
         original = self.pending.read_bytes()
-        for cli in ("agy", "claude", "codebuddy", "codex"):
+        for cli in ("agy", "claude", "codex"):
             with self.subTest(cli=cli):
                 self.fake(cli)
                 self.organize("--cli", cli)
@@ -256,7 +255,7 @@ class Sandbox(unittest.TestCase):
                 self.assertNotIn("FrostCache", (self.home / "sent").read_text())
                 argv = json.loads((self.home / "argv").read_text())
                 self.assertNotIn("QuartzClock", json.dumps(argv))
-                if cli == "codebuddy":
+                if cli == "claude":
                     self.assertIn("--no-session-persistence", argv)
                     tools_index = argv.index("--tools")
                     self.assertEqual(argv[tools_index + 1], "")
@@ -314,13 +313,13 @@ class Sandbox(unittest.TestCase):
     def test_malformed_cli_output_and_retry(self):
         self.enable()
         self.stop()
-        self.fake("codebuddy")
+        self.fake("claude")
         for response in ["invalid", '{"handledCandidateIds":[],"operations":[]}']:
             (self.home / "reply").write_text(response)
-            self.organize("--cli", "codebuddy", ok=False)
+            self.organize("--cli", "claude", ok=False)
             self.assertNotIn("processedUntil", json.loads(self.state.read_text()))
-        self.fake("codebuddy")
-        self.organize("--cli", "codebuddy")
+        self.fake("claude")
+        self.organize("--cli", "claude")
         self.assertIn("QuartzClock", self.memory.read_text())
 
     def test_null_fallback_and_native_ids(self):

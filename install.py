@@ -15,8 +15,6 @@ from storage import read_text, regular, replace, strict_json
 TARGETS = {
     "codex": ".codex/hooks.json",
     "claude": ".claude/settings.json",
-    "codebuddy": ".codebuddy/settings.json",
-    "workbuddy": ".workbuddy/settings.json",
     "antigravity": ".gemini/config/hooks.json",
 }
 

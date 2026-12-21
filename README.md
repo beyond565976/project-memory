@@ -25,12 +25,9 @@ python3 -IS "$HOME/project-memory/install.py" install codex
 | --- | --- | --- |
 | [codex](https://developers.openai.com/codex/hooks/) | `~/.codex/hooks.json` | `UserPromptSubmit` / `Stop` |
 | [claude](https://code.claude.com/docs/en/hooks) | `~/.claude/settings.json` | `UserPromptSubmit` / `Stop` |
-| [codebuddy](https://www.codebuddy.ai/docs/cli/hooks) | `~/.codebuddy/settings.json` | `UserPromptSubmit` / `Stop` |
-| workbuddy（桌面端兼容，实验性） | `~/.workbuddy/settings.json` | `UserPromptSubmit` / `Stop` |
 | [antigravity](https://antigravity.google/docs/hooks/) | `~/.gemini/config/hooks.json` | `PreInvocation` / `Stop` |
 
-- 腾讯 [WorkBuddy Code CLI](https://www.codebuddy.cn/docs/cli/reference) 命令是 `codebuddy`，命令行版选 `codebuddy`，桌面端才选 `workbuddy`（是否加载用户 Hook 取决于版本）。
-- Google Antigravity 仅在每轮首次调用（`PreInvocation`）注入，并在完全空闲且正常结束时收集；其余宿主通过 `additionalContext` 注入。
+- Google Antigravity 仅在每轮首次调用（`PreInvocation`）注入，并在完全空闲且正常结束时收集；Codex 与 Claude Code 通过 `additionalContext` 注入。
 - 卸载请使用相同的 Python 与仓库路径，在删除代码前执行：
 
 ```sh
@@ -81,7 +78,6 @@ git check-ignore .agent-memory/MEMORY.md
 ```sh
 python3 -IS "$HOME/project-memory/organize.py" --cli agy
 python3 -IS "$HOME/project-memory/organize.py" --cli codex
-python3 -IS "$HOME/project-memory/organize.py" --cli codebuddy
 python3 -IS "$HOME/project-memory/organize.py" --cli claude
 ```
 

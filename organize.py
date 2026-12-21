@@ -20,7 +20,6 @@ from storage import (
 
 COMMANDS = {
     "codex": ["codex", "exec", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check", "-"],
-    "codebuddy": ["codebuddy", "-p", "--tools", "", "--no-session-persistence"],
     "claude": ["claude", "-p", "--tools", "", "--no-session-persistence"],
     "agy": ["agy", "--mode", "plan", "--sandbox", "--no-server", "--disable-slash-commands",
             "--input-format", "stream-json", "--output-format", "stream-json"],
