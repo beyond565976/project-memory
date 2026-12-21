@@ -13,11 +13,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 import plan
 from pending import normalize_payload, parse_queue_time
 from sensitive_guard import contains_sensitive_data
-from storage import enter_store, executable, private_open, read_text, regular, replace, strict_json
+from storage import (
+    enter_store, executable, private_open, read_relative, read_text, regular, replace,
+    strict_json, validate_relative,
+)
 
 COMMANDS = {
     "codex": ["codex", "exec", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check", "-"],
-    "codebuddy": ["codebuddy", "-p", "--tools", ""],
+    "codebuddy": ["codebuddy", "-p", "--tools", "", "--no-session-persistence"],
     "claude": ["claude", "-p", "--tools", "", "--no-session-persistence"],
     "agy": ["agy", "--mode", "plan", "--sandbox", "--no-server", "--disable-slash-commands",
             "--input-format", "stream-json", "--output-format", "stream-json"],
@@ -25,6 +28,9 @@ COMMANDS = {
 MEMORY = Path("MEMORY.md")
 STATE = Path("organizer-state.json")
 PENDING = Path("pending.jsonl")
+CONFIG = Path("config.json")
+MAX_CONSTRAINT_FILE_CHARS = 20000
+MAX_CONSTRAINTS_TOTAL_CHARS = 60000
 
 
 def invoke(cli, program, prompt):
@@ -94,6 +100,64 @@ def save(state):
     replace(STATE, json.dumps(state, indent=2) + "\n")
 
 
+TRUNCATED = "\n...[truncated]"
+
+
+def load_constraints(quiet):
+    if not regular(CONFIG):
+        return ""
+    config = strict_json(read_text(CONFIG))
+    if not isinstance(config, dict) or set(config) - {"constraintFiles"}:
+        raise ValueError("invalid config")
+    raw_files = config.get("constraintFiles", [])
+    if raw_files is None:
+        return ""
+    if not isinstance(raw_files, list):
+        raise ValueError("invalid constraintFiles")
+    root = Path.cwd().parent
+    labels = []
+    seen = set()
+    for item in raw_files:
+        if not isinstance(item, str):
+            raise ValueError("invalid constraint file entry")
+        rel = item.strip()
+        if not rel:
+            continue
+        label = validate_relative(rel)
+        if label not in seen:
+            seen.add(label)
+            labels.append(label)
+    chunks = []
+    total = 0
+    for label in labels:
+        try:
+            raw = read_relative(root, label, max_chars=MAX_CONSTRAINT_FILE_CHARS + 1)
+        except FileNotFoundError:
+            if not quiet:
+                print(f"Skipped missing constraint file: {label}", file=sys.stderr)
+            continue
+        except UnicodeError:
+            if not quiet:
+                print(f"Skipped unreadable constraint file: {label}", file=sys.stderr)
+            continue
+        if len(raw) > MAX_CONSTRAINT_FILE_CHARS:
+            body = raw[: MAX_CONSTRAINT_FILE_CHARS - len(TRUNCATED)].strip()
+            text = body + TRUNCATED if body else ""
+        else:
+            text = raw.strip()
+        if not text:
+            continue
+        chunk = f"--- {label} ---\n{text}"
+        sep = 2 if chunks else 0
+        if total + sep + len(chunk) > MAX_CONSTRAINTS_TOTAL_CHARS:
+            if not quiet:
+                print(f"Constraint budget reached; skipped {label} and remaining files", file=sys.stderr)
+            break
+        total += sep + len(chunk)
+        chunks.append(chunk)
+    return "\n\n".join(chunks)
+
+
 def organize(args):
     state = strict_json(read_text(STATE)) if regular(STATE) else {}
     rows = snapshot(timestamp(state, "processedUntil"), args.due)
@@ -117,7 +181,8 @@ def organize(args):
         raise ValueError("ambiguous headings")
     related = [s for s in plan.related_memory(original, batch)
                if not contains_sensitive_data(s.text)]
-    prompt = plan.build_prompt(batch, related)
+    constraints = load_constraints(args.due)
+    prompt = plan.build_prompt(batch, related, constraints)
     if contains_sensitive_data(prompt):
         raise ValueError("sensitive prompt")
     state["lastAttemptAt"] = now.isoformat()

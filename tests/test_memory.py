@@ -123,12 +123,13 @@ class Sandbox(unittest.TestCase):
                     data = dict(conversationId="example", workspacePaths=[],
                                 transcriptPath=str(transcript), terminationReason="NO_TOOL_CALL")
                     self.assertFalse(emit("PreInvocation", invocationNum=1, **data))
+                    self.assertFalse(emit("PreInvocation", invocationNum=False, **data))
                     result = json.loads(emit("PreInvocation", invocationNum=0, **data))
                     context = result["injectSteps"][0]["systemMessage"]["systemMessage"]
                     transcript.write_text(json.dumps(dict(type="PLANNER_RESPONSE", source="MODEL",
                                                           content=MARKER)))
-                    emit("Stop", fullyIdle=False, **data)
-                    emit("Stop", fullyIdle=True, **data)
+                    self.assertEqual(json.loads(emit("Stop", fullyIdle=False, **data)), {"decision": "allow"})
+                    self.assertEqual(json.loads(emit("Stop", fullyIdle=True, **data)), {"decision": "allow"})
                 else:
                     data = dict(cwd=str(self.repo), session_id="example")
                     result = json.loads(emit("UserPromptSubmit", prompt="purgeExpired", **data))
@@ -195,10 +196,30 @@ class Sandbox(unittest.TestCase):
         self.stop(text=MARKER + MARKER)
         self.stop(text=MARKER + "trailing")
         self.stop(text=MARKER.replace("suite", "token=" + "x"*20))
+        self.stop(text=MARKER.replace("suite", r"password=Abcd\\efgh1234"))
+        self.stop(text=MARKER.replace("suite", "password=!!!!!!!!!!!!"))
+        self.stop(text=MARKER.replace("suite", "password=<!!!!!!!!!!!"))
+        self.stop(text=MARKER.replace("suite", r'{\"password\": \"Abcd123\\\"efgh1234\"}'))
+        self.stop(text=MARKER.replace("suite", "使用github_pat_" + "A"*24 + "即可"))
+        self.stop(continuationActive=True)
         self.assertFalse(self.pending.exists())
-        self.stop(text=None, transcript_path=str(chat))
+        self.stop(text=None, transcript_path=str(chat), continuationActive="false")
+        self.assertEqual(len(self.pending.read_text().splitlines()), 1)
         self.stop(text=MARKER.replace("suite", "other"))
         self.assertEqual(len(self.pending.read_text().splitlines()), 1)
+        self.stop(turn="t-chinese-doc", text=MARKER.replace("suite", "配置token: 仅用于说明请求格式"))
+        self.assertEqual(len(self.pending.read_text().splitlines()), 2)
+        # Sensitive sections must not crowd out valid recall results past the candidate limit.
+        leaks = "\n\n".join(
+            f"## Leak {i}\n\nStatus: Active\n\nKeywords:\nLeakTarget, LeakTarget\n\n### 经验\npassword=Abcd\\efgh{i:04d}"
+            for i in range(12)
+        )
+        self.memory.write_text(leaks + "\n\n" + EXAMPLE.replace("FrostCache", "LeakTarget"))
+        out = self.call(PYTHON + [ROOT / "src/hook.py", "codex", "UserPromptSubmit"],
+                        dict(cwd=str(self.repo), prompt="LeakTarget"))
+        ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("LeakTarget 缓存清理", ctx)
+        self.assertNotIn("Abcd\\efgh", ctx)
 
     def test_worktree_and_recursion(self):
         self.enable()
@@ -209,6 +230,11 @@ class Sandbox(unittest.TestCase):
         cmd = PYTHON + [ROOT / "src/hook.py", "codex", "UserPromptSubmit"]
         payload = dict(cwd=str(linked), prompt="测试时钟")
         self.assertFalse(self.call(cmd, payload, env=dict(self.env, PROJECT_MEMORY_ORGANIZING="1")))
+        agy_stop = PYTHON + [ROOT / "src/hook.py", "antigravity", "Stop"]
+        self.assertEqual(
+            json.loads(self.call(agy_stop, dict(cwd=str(linked)), env=dict(self.env, PROJECT_MEMORY_ORGANIZING="1"))),
+            {"decision": "allow"},
+        )
         self.assertIn("FrostCache", self.call(cmd, payload))
         self.stop(cwd=str(linked))
         program = self.fake("local wrapper")
@@ -228,7 +254,12 @@ class Sandbox(unittest.TestCase):
                 self.assertEqual(self.pending.read_bytes(), original)
                 self.assertNotIn("sourceTurnKey", (self.home / "sent").read_text())
                 self.assertNotIn("FrostCache", (self.home / "sent").read_text())
-                self.assertNotIn("QuartzClock", (self.home / "argv").read_text())
+                argv = json.loads((self.home / "argv").read_text())
+                self.assertNotIn("QuartzClock", json.dumps(argv))
+                if cli == "codebuddy":
+                    self.assertIn("--no-session-persistence", argv)
+                    tools_index = argv.index("--tools")
+                    self.assertEqual(argv[tools_index + 1], "")
                 self.assertIn("No eligible", self.organize("--cli", cli))
                 self.state.unlink()
                 self.memory.write_text(EXAMPLE)
@@ -354,3 +385,119 @@ class Sandbox(unittest.TestCase):
         self.organize("--cli", "codex")
         self.assertIn("QuartzClock", self.memory.read_text())
         self.assertNotIn("broken", (self.home / "sent").read_text())
+
+    def test_constraint_files_inject_dedupe_and_budget(self):
+        self.enable()
+        self.call(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                   "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "initial"])
+        linked = self.home / "linked"
+        self.call(["git", "worktree", "add", "--detach", "-q", linked])
+        docs = self.repo / "docs"
+        docs.mkdir()
+        (self.repo / "AGENTS.md").write_text("  Keep tests deterministic.  \n")
+        (docs / "empty.md").write_text("   \n")
+        (docs / "binary.md").write_bytes(b"\xff\xfeinvalid")
+        (docs / "long.md").write_text("L" * 20500)
+        (docs / "a.md").write_text("A" * 20000)
+        (docs / "b.md").write_text("B" * 20000)
+        (docs / "overflow.md").write_text("SHOULD_NOT_BE_SENT")
+        (self.store / "config.json").write_text(json.dumps({
+            "constraintFiles": [
+                "./AGENTS.md", "AGENTS.md", "docs/missing.md", "docs/empty.md",
+                "docs/binary.md", "docs/long.md", "docs/a.md", "docs/b.md", "docs/overflow.md",
+            ]
+        }))
+        self.stop(cwd=str(linked))
+        self.fake("codex", NOOP)
+        proc = subprocess.run(PYTHON + [ROOT / "organize.py", "--cli", "codex"],
+                              cwd=linked, env=self.env, text=True, capture_output=True, timeout=12)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("Skipped missing constraint file", proc.stderr)
+        self.assertIn("Skipped unreadable constraint file", proc.stderr)
+        self.assertIn("Constraint budget reached", proc.stderr)
+        sent = (self.home / "sent").read_text()
+        self.assertIn("<project-constraints>", sent)
+        self.assertEqual(sent.count("--- AGENTS.md ---"), 1)
+        self.assertIn("Keep tests deterministic.", sent)
+        self.assertIn("--- docs/long.md ---", sent)
+        self.assertIn("...[truncated]", sent)
+        self.assertIn("--- docs/a.md ---", sent)
+        self.assertNotIn("--- docs/b.md ---", sent)
+        self.assertNotIn("SHOULD_NOT_BE_SENT", sent)
+        self.assertNotIn("docs/empty.md", sent)
+        self.assertNotIn("docs/missing.md", sent)
+        self.assertNotIn("docs/binary.md", sent)
+        block = sent.split("<project-constraints>\n", 1)[1].split("\n</project-constraints>", 1)[0]
+        self.assertLessEqual(len(block), 60000)
+        # Empty configs omit the constraints block, and --due stays quiet on skipped files.
+        for empty_cfg in ({}, {"constraintFiles": []}, {"constraintFiles": None}):
+            self.state.unlink()
+            (self.store / "config.json").write_text(json.dumps(empty_cfg))
+            self.organize("--cli", "codex")
+            self.assertNotIn("<project-constraints>", (self.home / "sent").read_text())
+        self.state.unlink()
+        self.stop("t2")
+        self.stop("t3")
+        (self.store / "config.json").write_text(json.dumps({"constraintFiles": ["docs/missing.md", "docs/binary.md"]}))
+        self.fake("codex", NOOP)
+        due = subprocess.run(PYTHON + [ROOT / "organize.py", "--cli", "codex", "--due"],
+                             cwd=self.repo, env=self.env, text=True, capture_output=True, timeout=12)
+        self.assertEqual(due.returncode, 0, due.stderr)
+        self.assertEqual(due.stderr, "")
+
+    def test_constraint_files_security_and_sensitive_guard(self):
+        self.enable()
+        self.stop()
+        outside = self.home / "outside.md"
+        outside.write_text("secret outside repo")
+        (self.repo / "docs").mkdir()
+        (self.repo / "AGENTS.md").write_text("rule")
+        (self.repo / "link.md").symlink_to(outside)
+        link_dir = self.repo / "linkdir"
+        link_dir.symlink_to(self.home)
+        hard_src = self.repo / "hard_src.md"
+        hard_src.write_text("shared inode")
+        os.link(hard_src, self.repo / "hard.md")
+        os.mkfifo(self.repo / "pipe.md")
+        (self.repo / "sensitive.md").write_text("token=super-secret-value-123456")
+        (self.repo / "sensitive-json-quote.md").write_text(json.dumps({"password": 'Abcd123"efgh1234'}))
+        (self.repo / "docs" / "big1.md").write_text("X" * 20000)
+        (self.repo / "docs" / "big2.md").write_text("Y" * 20000)
+        (self.repo / "docs" / "big3.md").write_text("Z" * 20000)
+        cases = [
+            "{broken",
+            "[]",
+            json.dumps({"unknownKey": []}),
+            json.dumps({"constraintFiles": "AGENTS.md"}),
+            json.dumps({"constraintFiles": [123]}),
+            json.dumps({"constraintFiles": [str(outside)]}),
+            json.dumps({"constraintFiles": ["../outside.md"]}),
+            json.dumps({"constraintFiles": ["docs/../AGENTS.md"]}),
+            json.dumps({"constraintFiles": ["."]}),
+            json.dumps({"constraintFiles": ["AGENTS.md/"]}),
+            json.dumps({"constraintFiles": ["AGENTS.md/."]}),
+            json.dumps({"constraintFiles": ["AGENTS.md", "AGENTS.md/"]}),
+            json.dumps({"constraintFiles": ["docs/big1.md", "docs/big2.md", "docs/big3.md", "../outside.md"]}),
+            json.dumps({"constraintFiles": ["AGENTS.md\x00"]}),
+            json.dumps({"constraintFiles": ["docs"]}),
+            json.dumps({"constraintFiles": ["pipe.md"]}),
+            json.dumps({"constraintFiles": ["link.md"]}),
+            json.dumps({"constraintFiles": ["linkdir/outside.md"]}),
+            json.dumps({"constraintFiles": ["hard.md"]}),
+            json.dumps({"constraintFiles": ["sensitive.md"]}),
+            json.dumps({"constraintFiles": ["sensitive-json-quote.md"]}),
+        ]
+        for raw in cases:
+            with self.subTest(config=raw):
+                (self.store / "config.json").write_text(raw)
+                self.fake("codex")
+                if (self.home / "sent").exists():
+                    (self.home / "sent").unlink()
+                self.organize("--cli", "codex", ok=False)
+                self.assertFalse((self.home / "sent").exists())
+                self.assertFalse(self.state.exists())
+        (self.store / "config.json").unlink()
+        (self.store / "config.json").symlink_to(outside)
+        self.fake("codex")
+        self.organize("--cli", "codex", ok=False)
+        self.assertFalse((self.home / "sent").exists())

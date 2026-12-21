@@ -217,7 +217,7 @@ def search(
     query: str,
     content: str,
     include_superseded: bool = False,
-    limit: int = CANDIDATE_LIMIT,
+    limit: int | None = CANDIDATE_LIMIT,
 ) -> list[Match]:
     """Return ranked candidates only. Injection count and context size belong to the budget layer."""
     sections = [
@@ -248,7 +248,8 @@ def search(
             )
         )
 
-    return sorted(
+    ordered = sorted(
         matches,
         key=lambda item: (-item.score, item.section.title.casefold()),
-    )[: max(0, limit)]
+    )
+    return ordered if limit is None else ordered[: max(0, limit)]
