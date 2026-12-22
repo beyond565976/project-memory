@@ -213,6 +213,10 @@ Uninstalling keeps project memories and candidates. To pause a single project, j
 
 I constantly switch between several AI coding agents in the same project, and I ran into these memory issues almost every day. I built the first version of Project Memory for myself on the first weekend of September 2026, kept refining it over the next three months, and then split it out of my own workflow and open-sourced it.
 
+## Related project
+
+[feature-skills](https://github.com/beyond565976/feature-skills) offers two independent skills for feature work: settle requirements before coding, and map changes afterward.
+
 ## Tests and license
 
 ```sh

@@ -213,6 +213,10 @@ python3 -IS "$HOME/project-memory/install.py" uninstall codex
 
 我经常在同一个项目里换着用几个 AI 编程助手，上面那些「失忆」的问题几乎天天遇到。2026 年 9 月的第一个周末，我给自己做了 Project Memory 的第一版。后来边用边改，用了三个多月，觉得挺实用，就把它从自己的工作流里拆出来开源了。
 
+## 相关项目
+
+[feature-skills](https://github.com/beyond565976/feature-skills/blob/main/README.zh-CN.md) 提供两个独立的 Skill：开工前定需求，开发后找改动。
+
 ## 验证与许可
 
 ```sh
